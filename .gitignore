@@ -1,0 +1,20 @@
+# Dependencies & build output
+node_modules/
+dist/
+*.local
+
+# Third-party character models, motions & design drafts (kept local, excluded from git)
+public/models/
+public/motions/
+design/
+
+# Environment & secrets
+.env
+.env.*
+
+# Editor & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log

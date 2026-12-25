@@ -1,0 +1,851 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="theme-color" content="#0b0e18" />
+    <title>现世召唤 · WebAR</title>
+  </head>
+  <body>
+    <div id="app">
+      <!-- Background real camera video stream -->
+      <video id="camera-video" autoplay playsinline muted></video>
+      <!-- Fallback studio backdrop when camera is off or unavailable -->
+      <div id="studio-backdrop" class="studio-backdrop" aria-hidden="true"></div>
+      <!-- Three.js WebGL AR rendering canvas -->
+      <canvas id="ar-canvas"></canvas>
+      <!-- Real-world foreground occlusion canvas (hands / painted desk & cup mask in front of 3D character) -->
+      <canvas id="occlusion-canvas" class="occlusion-canvas hidden" aria-hidden="true"></canvas>
+      <!-- Subtle cinematic lens vignette overlay (visible only in 电影风) -->
+      <div id="cinema-vignette" class="cinema-vignette hidden" aria-hidden="true"></div>
+      <!-- AR scanning feature points & plane range visualization overlay -->
+      <canvas id="ar-diag-canvas" class="ar-diag-canvas hidden" aria-hidden="true"></canvas>
+      <!-- Aspect ratio framing mask + optional rule-of-thirds grid overlay -->
+      <div id="aspect-mask" class="aspect-mask hidden" aria-hidden="true">
+        <div id="aspect-frame" class="aspect-frame">
+          <div id="grid-overlay" class="grid-overlay hidden">
+            <span></span><span></span><span></span><span></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Center scan reticle shown while MindAR is searching for an image target -->
+      <div id="scan-frame" class="scan-frame hidden" aria-hidden="true">
+        <span class="scan-corner tl"></span>
+        <span class="scan-corner tr"></span>
+        <span class="scan-corner bl"></span>
+        <span class="scan-corner br"></span>
+        <span class="scan-label">对准召唤阵，或将平面图案放入框内抓拍</span>
+      </div>
+
+      <!-- Floating ephemeral reaction bubble (headpat / poke) -->
+      <div id="reaction-bubble" class="reaction-bubble hidden" aria-hidden="true"></div>
+
+      <!-- Shutter flash overlay -->
+      <div id="shutter-flash" class="shutter-flash" aria-hidden="true"></div>
+
+      <!-- Drag-and-drop overlay for local PMX / VRM / GLB / ZIP / VMD files -->
+      <div id="drop-overlay" class="drop-overlay hidden" aria-hidden="true">
+        <div class="drop-card">松开导入角色（.zip / .vrm / .glb / .pmx）或动作音乐（.vmd / .mp3 / .wav）</div>
+      </div>
+
+      <!-- Hidden local file inputs (files/ZIP, folder, motion/VMD, audio BGM) -->
+      <input
+        id="local-file-input"
+        class="hidden"
+        type="file"
+        multiple
+        accept=".zip,.vrm,.glb,.gltf,.bin,.pmx,.vmd,.wav,.mp3,.ogg,.m4a,.flac,.png,.jpg,.jpeg,.webp,.bmp,.tga"
+      />
+      <input
+        id="local-folder-input"
+        class="hidden"
+        type="file"
+        webkitdirectory
+        directory
+        multiple
+      />
+      <input
+        id="local-motion-input"
+        class="hidden"
+        type="file"
+        multiple
+        accept=".zip,.vmd,.wav,.mp3,.ogg,.m4a,.flac"
+      />
+      <input
+        id="local-audio-input"
+        class="hidden"
+        type="file"
+        accept=".wav,.mp3,.ogg,.m4a,.flac,audio/*"
+      />
+      <input
+        id="local-bg-input"
+        class="hidden"
+        type="file"
+        accept="image/*"
+      />
+
+      <!-- 3-2-1 Self-Timer Countdown Overlay -->
+      <div id="countdown-overlay" class="countdown-overlay hidden" aria-live="assertive">
+        <span id="countdown-num" class="countdown-num">3</span>
+      </div>
+
+      <!-- First-visit 3.5s skippable light onboarding pill -->
+      <div id="onboard-card" class="onboard-card hidden" role="status" aria-live="polite">
+        <span class="onboard-text">默认「摆拍」拖动/缩放即可合拍录舞 · 切顶部「实景AR」可锁定桌面绕圈看</span>
+        <button id="btn-dismiss-onboard" class="onboard-skip" type="button">知道了</button>
+      </div>
+
+      <!-- Loading overlay -->
+      <div id="loading-pill" class="loading-pill hidden" role="status" aria-live="polite">
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="loading-text">正在召唤角色...</span>
+      </div>
+
+      <!-- Toast feedback -->
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+      <!-- Live recording timer badge (with quick anti-misclick lock toggle) -->
+      <div id="rec-badge" class="rec-badge hidden" role="status" aria-live="polite">
+        <span class="rec-dot" aria-hidden="true"></span>
+        <span id="rec-timer">00:00</span>
+        <button id="btn-rec-lock" class="rec-lock-btn" type="button" aria-pressed="false" title="锁定角色位置防误触">防误触</button>
+      </div>
+
+      <!-- Minimal floating stop pill shown when auto-minimal recording UI is active -->
+      <button id="btn-rec-minimal-stop" class="rec-minimal-stop hidden" type="button" aria-label="停止录制">
+        <span class="rec-stop-sq" aria-hidden="true"></span>
+        <span id="rec-minimal-label">停止录制</span>
+      </button>
+
+      <!-- Interactive Desk/Object Occlusion Paint Bar -->
+      <div id="occlusion-bar" class="occlusion-bar hidden" role="toolbar" aria-label="桌面前景遮挡涂抹">
+        <span class="occ-hint">涂抹键盘/杯子等前景</span>
+        <div class="occ-actions">
+          <button id="btn-occ-brush" class="mini-seg active" type="button">画笔</button>
+          <button id="btn-occ-eraser" class="mini-seg" type="button">橡皮</button>
+          <button id="btn-occ-undo" class="subbar-pill" type="button">撤销</button>
+          <button id="btn-occ-clear" class="subbar-pill" type="button">清空</button>
+          <button id="btn-occ-done" class="subbar-pill accent" type="button">完成</button>
+        </div>
+      </div>
+
+      <!-- Optional performance telemetry pill -->
+      <div id="perf-pill" class="perf-pill hidden" aria-live="off">60 FPS · 1.5x</div>
+
+      <!-- Restore HUD button when in pure/clean mode -->
+      <button id="exit-clean-btn" class="icon-btn exit-clean-btn hidden" type="button" aria-label="显示界面">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+          <circle cx="12" cy="12" r="3" />
+        </svg>
+      </button>
+
+      <!-- Top HUD bar (minimalist brand + 3 floating icons matching reference mockup) -->
+      <header id="top-hud" class="top-hud">
+        <div class="brand-lockup">
+          <svg class="brand-logo" width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="brandGrad" x1="4" y1="4" x2="28" y2="28" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#9fe8ff" />
+                <stop offset="100%" stop-color="#4ba6ff" />
+              </linearGradient>
+            </defs>
+            <ellipse cx="16" cy="16" rx="13" ry="5.2" transform="rotate(-28 16 16)" stroke="url(#brandGrad)" stroke-width="1.9" opacity="0.92" />
+            <path d="M16 4.5L18.4 13.6L27.5 16L18.4 18.4L16 27.5L13.6 18.4L4.5 16L13.6 13.6L16 4.5Z" fill="url(#brandGrad)" />
+          </svg>
+          <h1 class="brand-title">现世召唤</h1>
+        </div>
+
+        <div id="xr-controls" class="hidden">
+          <span id="xr-status" role="status" class="subbar-status"></span>
+          <button id="xr-place" class="subbar-pill accent" type="button" disabled>放置</button>
+          <button id="xr-end" class="subbar-pill" type="button">退出 AR</button>
+        </div>
+
+        <div class="top-actions">
+          <button id="btn-mode-help" class="top-icon-btn" type="button" title="模式说明" aria-label="模式说明" aria-haspopup="dialog" aria-controls="mode-help">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9.2" />
+              <path d="M9.4 9.2a2.7 2.7 0 1 1 4.1 2.3c-.9.5-1.5 1.1-1.5 2.1" />
+              <circle cx="12" cy="17" r="0.6" fill="currentColor" />
+            </svg>
+          </button>
+          <button id="btn-clean-mode" class="top-icon-btn" type="button" title="隐藏界面" aria-label="隐藏界面">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" />
+              <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
+              <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
+              <line x1="2" x2="22" y1="2" y2="22" />
+            </svg>
+          </button>
+          <button id="btn-settings" class="top-icon-btn" type="button" title="相机与场景设置" aria-label="相机与场景设置" aria-expanded="false" aria-controls="settings-popover">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Quick Scene & Camera Settings Popover (anchored under top-right gear) -->
+      <div id="settings-popover" class="settings-popover hidden" role="menu" aria-label="相机与场景设置">
+        <button id="btn-camera-toggle" class="settings-item" type="button">
+          <span class="settings-item-label">实景相机</span>
+          <span id="settings-cam-state" class="settings-badge">未开启</span>
+        </button>
+        <button id="btn-flip-camera" class="settings-item hidden" type="button">
+          <span class="settings-item-label">切换前后镜头</span>
+          <span class="settings-badge">翻转</span>
+        </button>
+        <button id="btn-custom-bg" class="settings-item" type="button">
+          <span class="settings-item-label">相册背景图</span>
+          <span class="settings-badge">选图</span>
+        </button>
+        <button id="btn-clear-bg" class="settings-item hidden" type="button">
+          <span class="settings-item-label">清除背景图</span>
+          <span class="settings-badge">恢复</span>
+        </button>
+        <button id="btn-lock-pos" class="settings-item" type="button" aria-pressed="false">
+          <span class="settings-item-label">防误触锁定位置</span>
+          <span id="settings-lock-state" class="settings-badge">关闭</span>
+        </button>
+        <button id="btn-settings-clarity" class="settings-item" type="button">
+          <span class="settings-item-label">渲染清晰度</span>
+          <span id="settings-clarity-state" class="settings-badge on">均衡高清</span>
+        </button>
+        <button id="btn-resummon" class="settings-item" type="button">
+          <span class="settings-item-label">重播召唤演出</span>
+          <span class="settings-badge">✦</span>
+        </button>
+        <div class="settings-divider"></div>
+        <button id="btn-settings-import" class="settings-item" type="button">
+          <span class="settings-item-label">导入本地模型 / 动作</span>
+          <span class="settings-badge">ZIP</span>
+        </button>
+        <button id="btn-settings-guide" class="settings-item" type="button">
+          <span class="settings-item-label">去模之屋找资源</span>
+          <span class="settings-badge">指引</span>
+        </button>
+      </div>
+
+      <!-- Centered Mode Switcher Pill + Status Dot + Expandable AR Subbar -->
+      <div id="mode-stack" class="mode-stack">
+        <div class="mode-segment" role="tablist" aria-label="拍摄与实景模式">
+          <button id="btn-group-free" class="seg-btn active" data-group="free" role="tab" aria-selected="true" type="button">摆拍</button>
+          <button id="btn-group-ar" class="seg-btn" data-group="ar" role="tab" aria-selected="false" type="button">实景 AR</button>
+        </div>
+
+        <button id="status-indicator" class="status-indicator" type="button" title="点击快速锁定或解锁角色位置">
+          <span id="status-dot" class="status-dot ready" aria-hidden="true"></span>
+          <span id="status-label">摆拍中</span>
+          <span id="tracking-bars" class="tracking-bars hidden" aria-hidden="true">
+            <i></i><i></i><i></i>
+          </span>
+        </button>
+
+        <div id="low-light-pill" class="low-light-pill hidden" role="status">
+          光线偏暗 · 开灯或移至明亮桌面定位更稳
+        </div>
+
+        <div id="mode-subbar" class="mode-subbar hidden">
+          <div id="ar-submode-row" class="mini-segment ar-submode-row" role="tablist" aria-label="实景AR追踪方式">
+            <button class="mini-seg ar-mode-btn" data-mode="alva" role="tab" aria-selected="false" type="button">桌面召唤</button>
+            <button class="mini-seg ar-mode-btn" data-mode="mindar" role="tab" aria-selected="false" type="button">扫卡召唤</button>
+            <button class="mini-seg ar-mode-btn" data-mode="gyro" role="tab" aria-selected="false" type="button">方位锁定</button>
+          </div>
+
+          <div id="subbar-gyro" class="subbar-group hidden">
+            <div class="subbar-actions">
+              <button id="btn-gyro-recenter" class="subbar-pill" type="button">重新居中</button>
+            </div>
+          </div>
+
+          <div id="subbar-mindar" class="subbar-group hidden">
+            <div class="subbar-actions">
+              <div class="mini-segment" role="radiogroup" aria-label="锚点朝向">
+                <button id="btn-mindar-flat" class="mini-seg active" type="button">平放桌面</button>
+                <button id="btn-mindar-vertical" class="mini-seg" type="button">竖放卡片</button>
+              </div>
+              <button id="btn-mindar-snap" class="subbar-pill accent" type="button">抓拍图案</button>
+              <button id="btn-mindar-rescan" class="subbar-pill" type="button">重扫</button>
+              <a class="subbar-pill" href="./summon-card.html" target="_blank" rel="noopener">召唤阵图</a>
+            </div>
+          </div>
+
+          <div id="subbar-alva" class="subbar-group hidden">
+            <div class="subbar-actions">
+              <button id="btn-alva-place" class="subbar-pill accent" type="button" disabled>点击 / 长按召唤</button>
+              <button id="btn-alva-reset" class="subbar-pill" type="button">重新扫描</button>
+              <button id="btn-native-ar" class="subbar-pill hidden" type="button">原生桌面 AR</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="mode-help" class="photo-modal hidden" role="dialog" aria-modal="true" aria-labelledby="mode-help-title">
+        <section class="mode-guide">
+          <div class="guide-header">
+            <h2 id="mode-help-title">怎么选追踪模式？</h2>
+            <button id="btn-close-mode-help" class="icon-btn" type="button" aria-label="关闭模式说明">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <path d="M6 6l12 12M18 6L6 18" />
+              </svg>
+            </button>
+          </div>
+          <dl tabindex="0" aria-label="五种模式的用法">
+            <div data-guide="free">
+              <dt>自由摆拍 · 默认推荐</dt>
+              <dd>拖动构图、双指缩放或旋转，支持相册自定义背景、前景遮挡涂抹与一键录舞。</dd>
+            </div>
+            <div data-guide="alva">
+              <dt>桌面召唤（推荐）· 固定桌面绕看</dt>
+              <dd>无需卡片！对准有纹理的桌面缓慢左右平移，看到特征点与绿色圆环后点击或长按蓄力召唤，可走近和绕圈观察。</dd>
+            </div>
+            <div data-guide="mindar">
+              <dt>扫卡召唤 · 从图案锚点召唤</dt>
+              <dd>对准召唤阵图，或抓拍桌面上任意有图案的卡片/鼠标垫，固定后即可 6DoF 绕行观看。</dd>
+            </div>
+            <div data-guide="gyro">
+              <dt>方位锁定 · 原地环视</dt>
+              <dd>使用手机陀螺仪锁定方向，原地转动手机环视，角色会留在原本方向。</dd>
+            </div>
+            <div data-guide="native">
+              <dt>原生桌面 AR · 硬件平面与深度追踪</dt>
+              <dd>支持的手机在「桌面召唤」中可一键进入，精度更高，部分设备支持硬件深度遮挡。</dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+
+      <!-- Subtle gesture guide when idle -->
+      <div id="gesture-hint" class="gesture-hint hidden">
+        轻点摸头互动 · 双击瞬移召唤 · 双指缩放旋转
+      </div>
+
+      <!-- Unobtrusive camera / backdrop quick chip (positioned cleanly above music bar, never blocks face!) -->
+      <div id="camera-banner" class="camera-banner hidden">
+        <span id="camera-banner-text">未开启实景相机</span>
+        <div class="banner-btns">
+          <button id="btn-start-camera" class="banner-action" type="button">开启相机</button>
+          <button id="btn-banner-bg" class="banner-action secondary" type="button">选背景图</button>
+        </div>
+      </div>
+
+      <!-- Compact 3-tab fine-tune & creator studio drawer -->
+      <section id="tune-drawer" class="tune-drawer hidden" aria-label="角色微调与创作工具">
+        <div class="drawer-header">
+          <div class="drawer-tabs" role="tablist">
+            <button id="tab-pose" class="drawer-tab active" role="tab" aria-selected="true" type="button">姿态互动</button>
+            <button id="tab-visual" class="drawer-tab" role="tab" aria-selected="false" type="button">真实光影</button>
+            <button id="tab-studio" class="drawer-tab" role="tab" aria-selected="false" type="button">创作录舞</button>
+          </div>
+          <button id="btn-reset-pos" class="text-btn" type="button">重置</button>
+        </div>
+
+        <!-- Tab 1: Pose, Scale Presets, Living Companion & Transform -->
+        <div id="panel-pose" class="drawer-panel">
+          <div class="drawer-row">
+            <span class="drawer-label">手势</span>
+            <div class="drawer-inline-tools">
+              <div class="mini-segment" role="radiogroup" aria-label="单指手势">
+                <button id="btn-free-move" class="mini-seg active" type="button">单指拖动</button>
+                <button id="btn-free-rotate" class="mini-seg" type="button">360°转身</button>
+              </div>
+              <button id="btn-drawer-lock" class="choice-pill" type="button" aria-pressed="false">锁定位置</button>
+            </div>
+          </div>
+          <div class="drawer-row">
+            <span class="drawer-label">比例</span>
+            <div id="scale-preset-tabs" class="pill-group" role="radiogroup" aria-label="角色比例预设">
+              <button class="choice-pill" data-scale-preset="figure" type="button">手办 25cm</button>
+              <button class="choice-pill" data-scale-preset="desk" type="button">桌宠 50cm</button>
+              <button class="choice-pill active" data-scale-preset="mini" type="button">迷你 1m</button>
+              <button class="choice-pill" data-scale-preset="life" type="button">等身 1.6m</button>
+            </div>
+          </div>
+          <div class="drawer-row">
+            <span class="drawer-label">姿态</span>
+            <div id="pose-tabs" class="pill-group" role="radiogroup" aria-label="动作姿态"></div>
+          </div>
+          <div class="drawer-row">
+            <span class="drawer-label">表情</span>
+            <div id="expr-tabs" class="pill-group" role="radiogroup" aria-label="角色表情"></div>
+          </div>
+          <div class="drawer-sliders">
+            <label class="slider-item">
+              <span class="drawer-label">转身</span>
+              <input id="slider-rotate" type="range" min="-180" max="180" value="0" step="1" />
+              <span id="val-rotate" class="slider-val">0°</span>
+            </label>
+            <label class="slider-item">
+              <span class="drawer-label">缩放</span>
+              <input id="slider-scale" type="range" min="20" max="240" value="100" step="1" />
+              <span id="val-scale" class="slider-val">100%</span>
+            </label>
+          </div>
+          <div class="drawer-companion-row">
+            <label class="toggle-item">
+              <input id="chk-companion" type="checkbox" />
+              <span>陪伴模式（自主走动 · 轻点桌面让她走过去）</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Tab 2: Render Style, Clarity Tier, Real Occlusion, Summon Ritual & Lighting -->
+        <div id="panel-visual" class="drawer-panel hidden">
+          <div class="drawer-row">
+            <span class="drawer-label">清晰</span>
+            <div id="clarity-tabs" class="pill-group" role="radiogroup" aria-label="渲染清晰度与性能档位">
+              <button class="choice-pill" data-clarity="smooth" type="button">流畅省电</button>
+              <button class="choice-pill active" data-clarity="balanced" type="button">均衡高清</button>
+              <button class="choice-pill" data-clarity="ultra" type="button">超清原画</button>
+            </div>
+          </div>
+          <div class="drawer-row">
+            <span class="drawer-label">风格</span>
+            <div id="style-tabs" class="pill-group" role="radiogroup" aria-label="渲染风格">
+              <button class="choice-pill active" data-style="anime" type="button">原画风</button>
+              <button class="choice-pill" data-style="blend" type="button">环境融合</button>
+              <button class="choice-pill" data-style="figure" type="button">手办风</button>
+              <button class="choice-pill" data-style="cinema" type="button">电影风</button>
+            </div>
+          </div>
+          <div class="drawer-row">
+            <span class="drawer-label">遮挡</span>
+            <div id="occlusion-tabs" class="pill-group" role="radiogroup" aria-label="现实物体遮挡">
+              <button class="choice-pill active" data-occ="off" type="button">关闭</button>
+              <button class="choice-pill" data-occ="hand" type="button">手部遮挡</button>
+              <button class="choice-pill" data-occ="desk" type="button">桌面涂抹</button>
+              <button id="btn-reopen-paint" class="choice-pill hidden" type="button">编辑涂抹</button>
+            </div>
+          </div>
+          <div class="drawer-row">
+            <span class="drawer-label">召唤</span>
+            <div id="summon-style-tabs" class="pill-group" role="radiogroup" aria-label="召唤仪式特效">
+              <button class="choice-pill active" data-summon="starlight" type="button">星光</button>
+              <button class="choice-pill" data-summon="petals" type="button">花瓣</button>
+              <button class="choice-pill" data-summon="magic" type="button">魔法阵</button>
+              <button class="choice-pill" data-summon="portal" type="button">传送门</button>
+              <button class="choice-pill" data-summon="pixel" type="button">像素</button>
+              <button class="choice-pill" data-summon="none" type="button">无特效</button>
+            </div>
+          </div>
+          <div class="drawer-row">
+            <span class="drawer-label">仪式</span>
+            <button id="btn-charge-summon" class="charge-summon-btn" type="button">
+              <span id="charge-fill" class="charge-fill"></span>
+              <span id="charge-label" class="charge-label">✦ 长按蓄力召唤（松开触发仪式）</span>
+            </button>
+          </div>
+          <div class="drawer-sliders">
+            <label class="slider-item">
+              <span class="drawer-label">亮度</span>
+              <input id="slider-light" type="range" min="55" max="155" value="100" step="1" />
+              <span id="val-light" class="slider-val">100%</span>
+            </label>
+            <label class="slider-item">
+              <span class="drawer-label">光向</span>
+              <input id="slider-light-angle" type="range" min="-180" max="180" value="30" step="1" />
+              <span id="val-light-angle" class="slider-val">30°</span>
+            </label>
+          </div>
+          <div class="drawer-toggles">
+            <label class="toggle-item">
+              <input id="chk-physics" type="checkbox" checked />
+              <span>头发衣摆物理</span>
+            </label>
+            <label class="toggle-item">
+              <input id="chk-outline" type="checkbox" checked />
+              <span>动漫描边</span>
+            </label>
+            <label class="toggle-item">
+              <input id="chk-auto-light" type="checkbox" checked />
+              <span>方向环境光融合</span>
+            </label>
+            <label class="toggle-item">
+              <input id="chk-shadow" type="checkbox" checked />
+              <span>双脚动态投影</span>
+            </label>
+            <label class="toggle-item">
+              <input id="chk-persist-ring" type="checkbox" checked />
+              <span>常驻星盘光环</span>
+            </label>
+            <label class="toggle-item">
+              <input id="chk-lookat" type="checkbox" checked />
+              <span>视线追踪镜头</span>
+            </label>
+            <label class="toggle-item">
+              <input id="chk-sfx" type="checkbox" checked />
+              <span>仪式与交互音效</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Tab 3: Creator Studio (Aspect Ratio, Quality, Virtual Rig, One-Tap Dance Record, Watermark) -->
+        <div id="panel-studio" class="drawer-panel hidden">
+          <div class="drawer-row">
+            <span class="drawer-label">画幅</span>
+            <div id="aspect-tabs" class="pill-group" role="radiogroup" aria-label="拍摄画幅比例">
+              <button class="choice-pill active" data-aspect="full" type="button">全屏</button>
+              <button class="choice-pill" data-aspect="9:16" type="button">9:16</button>
+              <button class="choice-pill" data-aspect="16:9" type="button">16:9</button>
+              <button class="choice-pill" data-aspect="1:1" type="button">1:1</button>
+            </div>
+          </div>
+          <div class="drawer-row">
+            <span class="drawer-label">录屏</span>
+            <div id="quality-tabs" class="pill-group" role="radiogroup" aria-label="视频画质">
+              <button class="choice-pill active" data-quality="1080p60" type="button">1080P 60帧</button>
+              <button class="choice-pill" data-quality="1080p" type="button">1080P 30帧</button>
+              <button class="choice-pill" data-quality="720p" type="button">720P 流畅</button>
+            </div>
+          </div>
+          <div class="drawer-row">
+            <span class="drawer-label">运镜</span>
+            <div id="rig-tabs" class="pill-group" role="radiogroup" aria-label="摆拍虚拟运镜">
+              <button class="choice-pill active" data-rig="off" type="button">关闭</button>
+              <button class="choice-pill" data-rig="orbit" type="button">环绕</button>
+              <button class="choice-pill" data-rig="dolly-in" type="button">推进</button>
+              <button class="choice-pill" data-rig="dolly-out" type="button">拉远</button>
+              <button class="choice-pill" data-rig="tilt-up" type="button">摇镜</button>
+            </div>
+          </div>
+          <div class="drawer-row">
+            <span class="drawer-label">录舞</span>
+            <button id="btn-studio-dance-rec" class="studio-action-btn" type="button">
+              ✦ 一键录舞（3秒倒数 · 舞毕自动停止）
+            </button>
+          </div>
+          <div class="drawer-row">
+            <span class="drawer-label">水印</span>
+            <input
+              id="input-watermark"
+              class="drawer-text-input"
+              type="text"
+              maxlength="32"
+              placeholder="自定义水印文案（留空默认现世召唤）"
+            />
+          </div>
+          <div class="drawer-toggles">
+            <label class="toggle-item">
+              <input id="chk-grid" type="checkbox" />
+              <span>九宫格构图线</span>
+            </label>
+            <label class="toggle-item">
+              <input id="chk-rec-minimal" type="checkbox" checked />
+              <span>录屏自动精简界面</span>
+            </label>
+            <label class="toggle-item">
+              <input id="chk-watermark" type="checkbox" />
+              <span>拍照水印</span>
+            </label>
+            <label class="toggle-item">
+              <input id="chk-video-watermark" type="checkbox" />
+              <span>录像水印</span>
+            </label>
+            <label class="toggle-item">
+              <input id="chk-perf" type="checkbox" />
+              <span>帧率显示</span>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <!-- Bottom HUD Dock (1:1 minimalist celestial camera layout) -->
+      <footer id="bottom-hud" class="bottom-hud">
+        <!-- Quick One-Tap Dance Record pill (appears cleanly ONLY in Video mode when not actively dancing) -->
+        <button id="btn-quick-dance-rec" class="quick-dance-rec hidden" type="button">
+          ✦ 一键录舞 · 3秒倒数自动起止
+        </button>
+
+        <!-- Active dance micro-controls (shown cleanly ONLY while a dance is active) -->
+        <div id="dance-active-tools" class="dance-active-tools hidden">
+          <span id="dance-time" class="dance-time">0:00 / 0:15</span>
+          <button id="btn-dance-audio-switch" class="sync-track-btn hidden" type="button" title="切换压缩包内自带的其他音轨">音轨</button>
+          <div id="dance-sync-group" class="dance-sync-group hidden" title="音画同步微调（动作提前/延后，点击数字归零）">
+            <button id="btn-sync-minus" class="sync-nudge-btn" type="button" aria-label="动作延后0.1秒">−</button>
+            <button id="btn-sync-reset" class="sync-val-btn" type="button" aria-label="重置音画偏移">0.0s</button>
+            <button id="btn-sync-plus" class="sync-nudge-btn" type="button" aria-label="动作提前0.1秒">+</button>
+          </div>
+          <button id="btn-dance-mute" class="micro-tool-btn" type="button" aria-label="静音切换">
+            <svg id="icon-vol-on" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+            </svg>
+            <svg id="icon-vol-off" class="hidden" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+              <line x1="22" y1="9" x2="16" y2="15" />
+              <line x1="16" y1="9" x2="22" y2="15" />
+            </svg>
+          </button>
+          <button id="btn-dance-stop" class="micro-tool-btn" type="button" aria-label="停止舞蹈">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Slim unified Music / VMD Dance Pill -->
+        <div id="dance-bar" class="dance-bar hidden">
+          <div id="dance-waveform" class="dance-waveform" aria-hidden="true">
+            <span></span><span></span><span></span><span></span><span></span>
+          </div>
+          <span id="dance-name" class="dance-name">IRIS OUT</span>
+          <div id="dance-progress-track" class="dance-progress-track" title="点击跳转进度">
+            <div id="dance-progress-fill" class="dance-progress-fill"></div>
+          </div>
+          <button id="btn-dance-toggle" class="bar-icon-btn" type="button" aria-label="播放或暂停舞蹈">
+            <svg id="icon-play" width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
+              <polygon points="7 4.5 20 12 7 19.5 7 4.5" />
+            </svg>
+            <svg id="icon-pause" class="hidden" width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+              <rect x="6" y="4.5" width="4" height="15" rx="1.2" />
+              <rect x="14" y="4.5" width="4" height="15" rx="1.2" />
+            </svg>
+          </button>
+          <button id="btn-motion-lib" class="bar-icon-btn" type="button" title="动作库与导入动作" aria-label="动作库与导入动作">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="3" y1="6" x2="15" y2="6" />
+              <line x1="3" y1="11" x2="15" y2="11" />
+              <line x1="3" y1="16" x2="11" y2="16" />
+              <path d="M17 17V9l4-1v7" />
+              <circle cx="15.5" cy="17.5" r="1.8" fill="currentColor" stroke="none" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Capture Mode Row (拍照 / 录像 centered + right stopwatch icon) -->
+        <div class="capture-row">
+          <div class="capture-spacer" aria-hidden="true"></div>
+          <div class="capture-switch" role="radiogroup" aria-label="拍摄模式">
+            <button id="btn-cap-photo" class="cap-mode-btn active" type="button">
+              <span>拍照</span>
+              <span class="cap-dot" aria-hidden="true"></span>
+            </button>
+            <button id="btn-cap-video" class="cap-mode-btn" type="button">
+              <span>录像</span>
+              <span class="cap-dot" aria-hidden="true"></span>
+            </button>
+          </div>
+          <button id="btn-timer-toggle" class="timer-icon-btn" type="button" aria-pressed="false" title="开启 3 秒倒计时自拍/录像" aria-label="3秒倒计时">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="10" y1="2.5" x2="14" y2="2.5" />
+              <line x1="12" y1="2.5" x2="12" y2="5.5" />
+              <circle cx="12" cy="13.5" r="7.5" />
+              <line x1="12" y1="13.5" x2="12" y2="9.5" />
+              <line x1="17.5" y1="7.5" x2="19" y2="6" />
+            </svg>
+            <span class="timer-badge">3s</span>
+          </button>
+        </div>
+
+        <!-- Bottom 3-Button Camera Dock (角色头像 / 星光快门 / 调节) -->
+        <div class="action-bar">
+          <button id="btn-open-plaza" class="dock-circle-item" type="button" aria-label="选择或导入角色">
+            <span id="dock-avatar-ring" class="dock-avatar-ring">
+              <img id="dock-char-avatar" class="dock-char-avatar hidden" alt="当前角色" />
+              <span id="dock-char-initial" class="dock-char-initial">芙</span>
+            </span>
+            <span class="dock-circle-label">角色</span>
+          </button>
+
+          <button id="btn-shutter" class="shutter-btn" type="button" aria-label="拍摄合影">
+            <span class="shutter-inner">
+              <svg class="shutter-star" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 2L14.4 9.6L22 12L14.4 14.4L12 22L9.6 14.4L2 12L9.6 9.6L12 2Z" />
+              </svg>
+            </span>
+          </button>
+
+          <button id="btn-tune" class="dock-circle-item" type="button" aria-expanded="false" aria-controls="tune-drawer" aria-label="调节姿态与光影">
+            <span class="dock-circle-ring">
+              <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="4" y1="7" x2="20" y2="7" />
+                <circle cx="9" cy="7" r="2" fill="currentColor" />
+                <line x1="4" y1="12" x2="20" y2="12" />
+                <circle cx="15" cy="12" r="2" fill="currentColor" />
+                <line x1="4" y1="17" x2="20" y2="17" />
+                <circle cx="10" cy="17" r="2" fill="currentColor" />
+              </svg>
+            </span>
+            <span class="dock-circle-label">调节</span>
+          </button>
+        </div>
+      </footer>
+
+      <!-- Photo / Video preview modal -->
+      <div id="photo-modal" class="photo-modal hidden" role="dialog" aria-modal="true" aria-label="作品预览">
+        <div class="photo-dialog">
+          <img id="photo-preview" alt="现世召唤合影" />
+          <video id="video-preview" class="hidden" controls playsinline autoplay loop></video>
+          <div class="photo-actions">
+            <button id="btn-close-photo" class="modal-btn secondary" type="button">返回拍摄</button>
+            <button id="btn-share-media" class="modal-btn secondary hidden" type="button">分享</button>
+            <a id="btn-save-photo" class="modal-btn primary" download="xianshizhaohuan.png">保存作品</a>
+          </div>
+        </div>
+      </div>
+
+      <!-- Universal Local Import Center, Motion Library & PlayBox Guide Modal -->
+      <div id="import-modal" class="photo-modal hidden" role="dialog" aria-modal="true" aria-label="导入模型与动作">
+        <div class="import-dialog">
+          <div class="import-header">
+            <div class="drawer-tabs" role="tablist">
+              <button id="imp-tab-model" class="drawer-tab active" role="tab" aria-selected="true" type="button">导入角色</button>
+              <button id="imp-tab-motion" class="drawer-tab" role="tab" aria-selected="false" type="button">动作与音乐</button>
+              <button id="imp-tab-guide" class="drawer-tab" role="tab" aria-selected="false" type="button">模之屋指引</button>
+            </div>
+            <button id="btn-close-import" class="mini-icon-btn" type="button" aria-label="关闭导入窗口">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          </div>
+
+          <!-- Tab 1: Import Character Models -->
+          <div id="imp-panel-model" class="import-panel">
+            <div class="import-dropzone">
+              <p class="import-guide">
+                支持 <strong>.zip 压缩包</strong>（自动识别中文/日文文件名及 TGA）、<strong>.vrm / .glb</strong> 单文件或整文件夹。<strong>导入一次即自动保存在本机浏览器</strong>，下次打开免重传。
+              </p>
+              <div class="import-btn-row">
+                <button id="btn-pick-model-files" class="modal-btn primary" type="button">选择文件 / .zip 包</button>
+                <button id="btn-pick-model-folder" class="modal-btn secondary" type="button">选择角色文件夹</button>
+              </div>
+              <form id="direct-url-form" class="url-import-row">
+                <input
+                  id="direct-url-input"
+                  class="text-input"
+                  type="url"
+                  placeholder="或粘贴公开 .vrm / .glb / .zip 直链一键召唤"
+                />
+                <button id="btn-load-url" class="row-btn primary" type="submit">加载</button>
+              </form>
+            </div>
+            <div class="import-section-title">本机已收藏的导入角色</div>
+            <div id="imported-model-list" class="import-list"></div>
+          </div>
+
+          <!-- Tab 2: Import Motions & Music Library -->
+          <div id="imp-panel-motion" class="import-panel hidden">
+            <div class="import-dropzone">
+              <p class="import-guide">
+                支持导入 MMD <strong>.vmd</strong> 动作（可同时多选配套 <strong>.mp3 / .wav</strong>，或直接选含动作与音乐的 <strong>.zip</strong> 包），导入后永久保存在本机动作库。
+              </p>
+              <div class="import-btn-row">
+                <button id="btn-pick-motion-files" class="modal-btn primary" type="button">导入 .vmd / 动作包</button>
+                <button id="btn-pick-bgm-file" class="modal-btn secondary" type="button">为当前动作换音乐</button>
+              </div>
+            </div>
+            <div class="import-section-title">动作库（点击立即起舞）</div>
+            <div id="motion-library-list" class="import-list"></div>
+          </div>
+
+          <!-- Tab 3: PlayBox (模之屋) Official Entry & Step-by-Step Guide -->
+          <div id="imp-panel-guide" class="import-panel hidden">
+            <div class="guide-hero">
+              <div class="guide-hero-text">
+                <h3>去模之屋（PlayBox）挑选你喜欢的角色与舞蹈</h3>
+                <p>官方与同人创作者发布的海量二次元 PMX 模型、VMD 舞蹈均可在模之屋官网自主登录下载，下载后回到本页即可免解压导入。</p>
+              </div>
+              <a
+                class="modal-btn primary guide-external-btn"
+                href="https://www.aplaybox.com/"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                前往模之屋官网找资源 ↗
+              </a>
+            </div>
+
+            <ol class="guide-steps">
+              <li>
+                <strong>第 1 步 · 登录并下载资源</strong>
+                <span>在模之屋官网登录自己的账号，搜索喜欢的二次元角色（PMX）或舞蹈动作（VMD），遵守作者配布规则下载压缩包（推荐 <code>.zip</code> 格式）。</span>
+              </li>
+              <li>
+                <strong>第 2 步 · 回到本页免解压导入</strong>
+                <span>点下方按钮，在手机「下载 / Download」目录直接选中刚下载的 <code>.zip</code> 包即可自动解析还原全部贴图。（若是 <code>.rar</code> / <code>.7z</code> 或带密码的包，先在文件管理器解压后再选 <code>.pmx</code> 和贴图）</span>
+              </li>
+              <li>
+                <strong>第 3 步 · 一次导入，永久记住</strong>
+                <span>导入成功后会自动存入你手机浏览器的本地空间（绝不上传服务器），以后打开网页直接在「角色广场」和「动作库」随时召唤。</span>
+              </li>
+            </ol>
+
+            <div class="guide-footer">
+              <span class="guide-note">提示：请尊重各模型与动作原作者的配布协议，仅限个人学习与非商业娱乐使用。</span>
+              <button id="btn-guide-to-import" class="modal-btn secondary" type="button">已下载好文件？立即去导入</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Character Plaza Modal (Search, Category Filter, Shareable Links & Quick Entry to PlayBox Guide) -->
+      <div id="plaza-modal" class="photo-modal hidden" role="dialog" aria-modal="true" aria-label="角色召唤广场">
+        <div class="plaza-dialog">
+          <div class="import-header">
+            <div class="plaza-title-group">
+              <h2 class="plaza-heading">角色召唤广场</h2>
+              <span id="plaza-count" class="plaza-count">共 8 位角色</span>
+            </div>
+            <div class="plaza-header-actions">
+              <button id="btn-plaza-import" class="row-btn primary" type="button">+ 导入模型</button>
+              <button id="btn-close-plaza" class="mini-icon-btn" type="button" aria-label="关闭角色广场">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+            </div>
+          </div>
+
+          <div class="plaza-toolbar">
+            <div id="plaza-duo-bar" class="plaza-duo-bar hidden">
+              <span id="plaza-duo-label">双人同框中</span>
+              <button id="btn-clear-duo" class="row-btn danger" type="button">取消同框</button>
+            </div>
+            <input
+              id="plaza-search"
+              class="text-input"
+              type="search"
+              placeholder="搜索角色名或作品（如 芙宁娜、鸣潮）..."
+            />
+            <div id="plaza-categories" class="pill-group" role="tablist" aria-label="角色分类"></div>
+          </div>
+
+          <div id="plaza-grid" class="plaza-grid"></div>
+
+          <div class="plaza-footer">
+            <button id="btn-plaza-playbox" class="plaza-guide-link" type="button">
+              没找到想要的角色？去模之屋找资源并导入 →
+            </button>
+            <details class="plaza-credits">
+              <summary>素材来源致谢与非商用声明</summary>
+              <ul class="credits-list">
+                <li><strong>芙宁娜（芒/荒形态）</strong>：模型版权 miHoYo · 模型改造：观海（B站：观海子）</li>
+                <li><strong>菲欧妮 / 克拉蕾</strong>：模型版权 miHoYo · 模型编辑：杏子酱Kyouko</li>
+                <li><strong>椿</strong>：模型版权 鸣潮（广州库洛科技） · 模型编辑：白泽</li>
+                <li><strong>达妮娅（白裙/红/蓝形态）</strong>：模型版权 鸣潮（广州库洛科技） · 模型编辑：1010浣</li>
+                <li><strong>内置舞蹈《IRIS OUT》</strong>：动作：Pronxy_迫奈熏</li>
+              </ul>
+              <p class="credits-disclaimer">
+                声明：本站内置模型与动作素材仅限个人学习与非商业娱乐体验，版权归原版权方及对应原作者所有；禁止二次配布、商业用途、AI 训练或任何违规内容。用户自行导入的本地模型与动作仅在设备浏览器内解析，绝不上传服务器；如有侵权请联系移除。
+              </p>
+            </details>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
