@@ -1,8 +1,56 @@
 # 现世召唤 · WebAR (`xianshi-ar`)
 
-纯浏览器运行的二次元角色 **WebAR 现世召唤** 应用——无需安装 App 或额外插件，打开手机浏览器即可将 MMD (`.pmx`) / `.vrm` / `.glb` 角色召唤到现实桌面，支持自由摆拍、实景空间 AR、舞蹈与音频同步、生命感交互以及 1080P 60fps 创作录屏。
+纯浏览器运行的二次元角色 **WebAR 现世召唤** 应用——无需安装 App 或额外插件，打开手机浏览器即可将 MMD (`.pmx`) / `.vrm` / `.glb` 角色召唤到现实桌面或虚拟背景中，支持自由摆拍、实景空间 AR、舞蹈与音频同步、生命感交互以及 1080P 60fps 创作录屏。
 
 - **在线体验**：https://xianshi-ar.pages.dev
+
+---
+
+## 效果演示
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <a href="./docs/media/demo-furina.mp4">
+        <img src="./docs/media/demo-preview.webp" alt="现世召唤 虚拟背景录舞演示" width="300" />
+      </a>
+      <br />
+      <sub><b>虚拟背景实录舞蹈动图</b> · <a href="./docs/media/demo-furina.mp4">点击查看完整 1080P 原视频（含音乐）</a></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./docs/media/shot-home.png" alt="现世召唤主界面" width="300" />
+      <br />
+      <sub><b>主界面与星盘罗盘</b>（2K 原画 · 摆拍 / 实景 AR 一键切换）</sub>
+    </td>
+  </tr>
+</table>
+
+### 界面与功能一览
+
+<table>
+  <tr>
+    <td align="center" width="25%">
+      <img src="./docs/media/shot-dance.jpg" alt="虚拟背景实拍效果" width="210" />
+      <br />
+      <sub>虚拟背景 · 实时舞蹈与投影</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="./docs/media/shot-plaza.png" alt="角色召唤广场" width="210" />
+      <br />
+      <sub>角色广场 · 双人同框与分享</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="./docs/media/shot-tune.png" alt="真实光影与画质调节" width="210" />
+      <br />
+      <sub>三档画质 · 风格 / 遮挡 / 仪式</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="./docs/media/shot-import.png" alt="本地模型导入与模之屋指引" width="210" />
+      <br />
+      <sub>本地导入 · 模之屋一键指引</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -26,8 +74,8 @@
   - 摆拍（默认）与实景 AR 一键切换：原生 WebXR / 浏览器无纸 SLAM（AlvaAR 桌面召唤）、扫卡 6DoF（MindAR）、方位锁定（陀螺仪）；
   - 扫描期实时特征点可视化、三格追踪质量指示、暗光提示与丢失恢复引导。
 - **创作拍摄工具与高清性能优化**
-  - 9:16 / 16:9 / 1:1 / 全屏画幅、九宫格构图、摆拍虚拟运镜、双人同框与双人共舞、**一键录舞**（3 秒倒数 → 音画同步起舞 → 舞毕自动停止）；
-  - 1080P 60fps 高码率 MP4（H.264 High / VP9 优先 + 逐帧精确同步），默认纯净无水印；
+  - 9:16 / 16:9 / 1:1 / 全屏画幅、九宫格构图、摆拍虚拟运镜、自定义虚拟背景图、双人同框与双人共舞、**一键录舞**（3 秒倒数 → 音画同步起舞 → 舞毕自动停止）；
+  - 1080P 60fps 高码率 MP4（H.264 High / VP9 优先 + 逐帧精确同步），拍照与录屏默认纯净无水印；
   - 三档清晰度/性能控制（流畅省电 / 均衡高清 / 超清原画最高 3.0× 视网膜 / SSAA 超采样）与单帧超清拍照增强。
 
 ---
@@ -54,7 +102,7 @@ npm run build
 
 ## 关于模型与动作素材
 
-为尊重第三方版权，**本 GitHub 仓库仅包含项目源码与开源 WebAR 运行时，不包含任何第三方二次元角色模型、贴图、舞蹈动作或音乐素材**。
+为尊重第三方版权，**本 GitHub 仓库仅包含项目源码、开源 WebAR 运行时以及演示截图/视频，不包含任何第三方二次元角色模型、贴图、舞蹈动作或音乐原文件**。
 
 本地运行后，你可以通过以下两种方式加载角色与动作：
 1. **浏览器直接导入（推荐）**：启动后会自动弹出导入窗口，直接拖入或选择你本地的 `.zip`（如模之屋下载包）、`.pmx`、`.vrm`、`.glb` 及 `.vmd` + `.mp3/.wav` 即可体验；
@@ -73,4 +121,4 @@ npm run build
 ## License
 
 本项目源码采用 [MIT License](./LICENSE) 开源。  
-用户自行导入的第三方角色模型、动作与音频素材版权归原作者与相关游戏/动画版权方所有，请遵守原作者协议并仅用于非商用个人学习与展示。
+演示中出现及用户自行导入的第三方角色模型、动作与音频素材版权归原作者与相关游戏/动画版权方所有，仅用于非商用个人学习与效果展示。
